@@ -68,20 +68,7 @@ body {
   transition: transform 0.32s var(--transition), width 0.3s, height 0.3s;
   transform: translate(-50%, -50%);
 }
-.flower-petal {
-  position: fixed;
-  pointer-events: none;
-  z-index: 9997;
-  font-size: 14px;
-  line-height: 1;
-  transform: translate(-50%, -50%) scale(1);
-  animation: petalFade 0.9s ease-out forwards;
-  will-change: transform, opacity;
-}
-@keyframes petalFade {
-  0%   { opacity: 1;   transform: translate(-50%,-50%) scale(1)    rotate(0deg); }
-  100% { opacity: 0;   transform: translate(-50%,-120%) scale(0.3) rotate(120deg); }
-}
+/* flower trail is canvas-based — no CSS needed */
 body:hover .cursor { opacity: 1; }
 
 /* =============================================
@@ -1107,96 +1094,169 @@ window.addEventListener('load', () => {
   }, 2200);
 });
 
-/* ── CURSOR + FLOWER TRAIL ───────────────────────────────── */
-const cursor     = document.getElementById('cursor');
-const cursorRing = document.getElementById('cursorRing');
-let mx = 0, my = 0, rx = 0, ry = 0;
-const PETALS = ['🌸','🌺','🌷','✿','💮','🪷','✦','♡'];
-let lastPetalTime = 0;
-
-document.addEventListener('mousemove', e => {
-  mx = e.clientX; my = e.clientY;
-  // Spawn flower petal on trail (throttled)
-  const now = Date.now();
-  if (now - lastPetalTime > 80) {
-    lastPetalTime = now;
-    spawnPetal(mx, my);
-  }
-});
-
-function spawnPetal(x, y) {
-  const el = document.createElement('span');
-  el.className = 'flower-petal';
-  el.textContent = PETALS[Math.floor(Math.random() * PETALS.length)];
-  // Slight random offset so petals spread a little
-  const ox = (Math.random() - 0.5) * 18;
-  const oy = (Math.random() - 0.5) * 18;
-  el.style.left    = (x + ox) + 'px';
-  el.style.top     = (y + oy) + 'px';
-  el.style.fontSize = (Math.random() * 8 + 10) + 'px';
-  el.style.animationDuration = (Math.random() * 400 + 600) + 'ms';
-  document.body.appendChild(el);
-  el.addEventListener('animationend', () => el.remove());
-}
-
-(function animCursor() {
-  rx += (mx - rx) * 0.12;
-  ry += (my - ry) * 0.12;
-  cursor.style.left     = mx + 'px';
-  cursor.style.top      = my + 'px';
-  cursorRing.style.left = rx + 'px';
-  cursorRing.style.top  = ry + 'px';
-  requestAnimationFrame(animCursor);
-})();
-
-document.querySelectorAll('a,button,.gallery-card,.tab-btn').forEach(el => {
-  el.addEventListener('mouseenter', () => {
-    cursor.style.transform = 'translate(-50%,-50%) scale(2.8)';
-    cursorRing.style.width = '58px'; cursorRing.style.height = '58px';
-    cursorRing.style.borderColor = 'rgba(249,168,201,0.7)';
-  });
-  el.addEventListener('mouseleave', () => {
-    cursor.style.transform = 'translate(-50%,-50%) scale(1)';
-    cursorRing.style.width = '36px'; cursorRing.style.height = '36px';
-    cursorRing.style.borderColor = 'rgba(224,107,160,0.45)';
-  });
-});
-
-/* ── PARTICLES ────────────────────────────────────────────── */
+/* ── CURSOR + FLOWER TRAIL + BACKGROUND PARTICLES ────────────
+   Single rAF loop drives everything — zero DOM spawning,
+   zero CSS animations, one canvas for trail + bg particles.
+   ─────────────────────────────────────────────────────────── */
 (function() {
+  // ── Cursor dot + ring (CSS-positioned, transform only)
+  const cursor     = document.getElementById('cursor');
+  const cursorRing = document.getElementById('cursorRing');
+  let mx = 0, my = 0;        // raw mouse
+  let rx = 0, ry = 0;        // lagged ring
+  let cursorScale = 1;
+
+  // ── Shared canvas for bg particles + flower trail
   const canvas = document.getElementById('particles');
-  const ctx    = canvas.getContext('2d');
-  let W, H, particles = [];
-  function resize() { W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
-  resize(); window.addEventListener('resize', resize);
-  const SYMBOLS = ['✦','·','✿','♡','✧'];
-  function mkP() {
-    return {
-      x: Math.random() * W,
-      y: Math.random() * H,
-      s: Math.random() * 0.8 + 0.3,
-      vx: (Math.random() - 0.5) * 0.18,
-      vy: -Math.random() * 0.22 - 0.08,
-      a: Math.random(),
-      sym: SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)],
-      fs: Math.random() * 10 + 8,
-      hue: Math.random() > 0.5 ? '#e06ba0' : '#9b59b6',
-    };
+  const ctx    = canvas.getContext('2d', { alpha: true });
+  let W = 0, H = 0;
+
+  function resize() {
+    // Use devicePixelRatio for crisp rendering but cap at 1.5 for perf
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    W = canvas.width  = innerWidth  * dpr;
+    H = canvas.height = innerHeight * dpr;
+    canvas.style.width  = innerWidth  + 'px';
+    canvas.style.height = innerHeight + 'px';
+    ctx.scale(dpr, dpr);
   }
-  for (let i = 0; i < 60; i++) particles.push(mkP());
-  function draw() {
-    ctx.clearRect(0, 0, W, H);
-    particles.forEach(p => {
-      ctx.globalAlpha = p.a * 0.6;
-      ctx.fillStyle   = p.hue;
-      ctx.font        = `${p.fs * p.s}px serif`;
-      ctx.fillText(p.sym, p.x, p.y);
-      p.x += p.vx; p.y += p.vy; p.a -= 0.001;
-      if (p.a <= 0 || p.y < -20) Object.assign(p, mkP(), { x: Math.random() * W, y: H + 10, a: 0 });
+  resize();
+  window.addEventListener('resize', () => { ctx.setTransform(1,0,0,1,0,0); resize(); });
+
+  // ── Mouse tracking — store in logical pixels
+  document.addEventListener('mousemove', e => { mx = e.clientX; my = e.clientY; });
+
+  // ── Cursor hover states (scale only — no width/height reflow)
+  document.querySelectorAll('a,button,.gallery-card,.tab-btn').forEach(el => {
+    el.addEventListener('mouseenter', () => {
+      cursorScale = 2.6;
+      cursorRing.style.width  = '54px';
+      cursorRing.style.height = '54px';
+      cursorRing.style.borderColor = 'rgba(249,168,201,0.7)';
     });
-    requestAnimationFrame(draw);
+    el.addEventListener('mouseleave', () => {
+      cursorScale = 1;
+      cursorRing.style.width  = '36px';
+      cursorRing.style.height = '36px';
+      cursorRing.style.borderColor = 'rgba(224,107,160,0.45)';
+    });
+  });
+
+  // ── Flower trail particles (canvas-only, object pool)
+  const PETALS  = ['🌸','🌺','🌷','✿','💮','🪷'];
+  const POOL_SIZE = 40;   // hard cap — never more than 40 trail particles alive
+  const trail = [];       // active trail particles
+  const pool  = [];       // recycled objects (avoid GC)
+  for (let i = 0; i < POOL_SIZE; i++) pool.push({});
+
+  let lastTrail = 0;
+  const TRAIL_INTERVAL = 90; // ms between trail drops — raise to reduce density
+
+  function addTrailPetal() {
+    if (pool.length === 0) return; // pool empty — skip frame
+    const p     = pool.pop();
+    p.x         = mx + (Math.random() - 0.5) * 20;
+    p.y         = my + (Math.random() - 0.5) * 20;
+    p.vx        = (Math.random() - 0.5) * 0.6;
+    p.vy        = -(Math.random() * 1.2 + 0.4);
+    p.alpha     = 0.85;
+    p.decay     = 0.018 + Math.random() * 0.012; // fade speed
+    p.size      = Math.random() * 7 + 9;
+    p.rot       = Math.random() * Math.PI * 2;
+    p.rotSpeed  = (Math.random() - 0.5) * 0.06;
+    p.sym       = PETALS[Math.floor(Math.random() * PETALS.length)];
+    trail.push(p);
   }
-  draw();
+
+  // ── Background ambient particles (simple dots — no emoji, no font cost)
+  const BG_COUNT = 35; // reduced from 60
+  const bgParts  = [];
+  for (let i = 0; i < BG_COUNT; i++) {
+    bgParts.push({
+      x:  Math.random() * innerWidth,
+      y:  Math.random() * innerHeight,
+      r:  Math.random() * 1.4 + 0.4,
+      vx: (Math.random() - 0.5) * 0.12,
+      vy: -(Math.random() * 0.15 + 0.04),
+      a:  Math.random() * 0.5 + 0.1,
+      hue: Math.random() > 0.5 ? '#e06ba0' : '#9b59b6',
+    });
+  }
+
+  // ── Pre-compute font strings to avoid per-frame string concat
+  const fontCache = {};
+  function getFont(size) {
+    const key = Math.round(size);
+    if (!fontCache[key]) fontCache[key] = key + 'px serif';
+    return fontCache[key];
+  }
+
+  // ── MASTER rAF LOOP — one loop for everything
+  let lastFrame = 0;
+  function loop(ts) {
+    // Throttle to ~60fps max
+    if (ts - lastFrame < 14) { requestAnimationFrame(loop); return; }
+    lastFrame = ts;
+
+    // Clear
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+
+    // 1. Background dots
+    for (let i = 0; i < bgParts.length; i++) {
+      const p = bgParts[i];
+      ctx.globalAlpha = p.a;
+      ctx.fillStyle   = p.hue;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, 6.283);
+      ctx.fill();
+      p.x += p.vx; p.y += p.vy;
+      if (p.y < -10) { p.y = innerHeight + 10; p.x = Math.random() * innerWidth; }
+      if (p.x < -10) p.x = innerWidth + 10;
+      if (p.x > innerWidth + 10) p.x = -10;
+    }
+
+    // 2. Flower trail (emoji rendered once per particle)
+    ctx.globalAlpha = 1;
+    for (let i = trail.length - 1; i >= 0; i--) {
+      const p = trail[i];
+      p.alpha -= p.decay;
+      if (p.alpha <= 0) {
+        pool.push(trail.splice(i, 1)[0]); // return to pool
+        continue;
+      }
+      p.x  += p.vx;
+      p.y  += p.vy;
+      p.rot += p.rotSpeed;
+      ctx.globalAlpha = p.alpha;
+      ctx.font = getFont(p.size);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillText(p.sym, -p.size * 0.4, p.size * 0.4);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    // 3. Move cursor dot (transform only — no layout)
+    cursor.style.transform = `translate(calc(${mx}px - 50%), calc(${my}px - 50%)) scale(${cursorScale})`;
+    // Lag ring
+    rx += (mx - rx) * 0.11;
+    ry += (my - ry) * 0.11;
+    cursorRing.style.transform = `translate(calc(${rx}px - 50%), calc(${ry}px - 50%))`;
+
+    // 4. Spawn trail petal (time-gated)
+    if (ts - lastTrail > TRAIL_INTERVAL) {
+      addTrailPetal();
+      lastTrail = ts;
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // Remove fixed left/top from cursor — we use transform now
+  cursor.style.left = '0'; cursor.style.top = '0';
+  cursorRing.style.left = '0'; cursorRing.style.top = '0';
 })();
 
 /* ── COUNTDOWN ────────────────────────────────────────────── */
