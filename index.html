@@ -261,6 +261,18 @@ body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9000;b
 .rv.in{opacity:1;transform:translateY(0);transition:opacity .95s ease,transform .95s cubic-bezier(.16,1,.3,1);}
 
 /* ══════════════════════════════════
+   FIREWORKS CANVAS
+══════════════════════════════════ */
+#fw-canvas{
+  position:fixed;inset:0;
+  pointer-events:none;
+  z-index:8500;
+  opacity:0;
+  transition:opacity .6s ease;
+}
+#fw-canvas.active{opacity:1;}
+
+/* ══════════════════════════════════
    RESPONSIVE
 ══════════════════════════════════ */
 @media(max-width:800px){
@@ -531,6 +543,9 @@ body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9000;b
   <p class="credit-p" style="margin-top:.55rem;">dev &mdash; <a href="https://github.com/1nonlymiann" target="_blank">@1nonlymiann</a></p>
 </div>
 
+<!-- ══════ FIREWORKS CANVAS ══════ -->
+<canvas id="fw-canvas"></canvas>
+
 <!-- ══════ SCRIPTS ══════ -->
 <script>
 // ambient petals
@@ -609,6 +624,209 @@ const obs=new IntersectionObserver(entries=>{
   entries.forEach((en,i)=>{if(en.isIntersecting){setTimeout(()=>en.target.classList.add('in'),i*65);obs.unobserve(en.target);}});
 },{threshold:.08});
 document.querySelectorAll('.rv').forEach(el=>obs.observe(el));
+</script>
+<script>
+/* ── FIREWORKS v3 — vivid, big, frequent, smooth ── */
+(function(){
+  const canvas = document.getElementById('fw-canvas');
+  const ctx    = canvas.getContext('2d');
+
+  // Vivid palette — bright so they pop on any background
+  const COLORS = [
+    '#c084fc','#d946ef','#f0abdc',  // purples / pinks
+    '#f0d080','#fbbf24','#fde68a',  // golds
+    '#e05590','#fb7185','#ff4d8f',  // roses
+    '#a78bfa','#818cf8',            // lavender/indigo
+    '#ffffff','#fff4e6',            // whites
+  ];
+
+  function resize(){
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize, {passive:true});
+
+  /* ── Object pool ── */
+  const pool   = Array.from({length:500},()=>({}));
+  const active = [];
+  function get(){ return pool.length ? pool.pop() : {}; }
+  function retire(p){ active.splice(active.indexOf(p),1); pool.push(p); }
+
+  /* ── Draw one glowing dot with halo ── */
+  function drawSpark(x,y,r,col,alpha){
+    // outer glow
+    const g = ctx.createRadialGradient(x,y,0,x,y,r*4);
+    g.addColorStop(0,  col);
+    g.addColorStop(0.4,col);
+    g.addColorStop(1,  'transparent');
+    ctx.globalAlpha = alpha * 0.55;
+    ctx.fillStyle   = g;
+    ctx.beginPath(); ctx.arc(x,y,r*4,0,Math.PI*2); ctx.fill();
+
+    // bright core
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle   = '#fff';
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+
+  /* ── Spawn a burst ── */
+  function burst(sx, sy){
+    const W = canvas.width, H = canvas.height;
+    const ex = sx !== undefined ? sx : W*(.1 + Math.random()*.8);
+    const ey = sy !== undefined ? sy : H*(.05 + Math.random()*.5);
+
+    const col1 = COLORS[Math.floor(Math.random()*COLORS.length)];
+    const col2 = COLORS[Math.floor(Math.random()*COLORS.length)];
+    const col3 = COLORS[Math.floor(Math.random()*COLORS.length)];
+    const cols = [col1, col2, col3];
+
+    // big flash at center
+    const flash = get();
+    flash.type='flash'; flash.x=ex; flash.y=ey;
+    flash.life=1; flash.decay=.09; flash.r=38; flash.col=col1;
+    active.push(flash);
+
+    // main sparks
+    const count = 55 + Math.floor(Math.random()*30); // 55-84
+    for(let i=0;i<count;i++){
+      const angle = (Math.PI*2/count)*i + Math.random()*.18;
+      const speed = 4.5 + Math.random()*5.5; // fast = big spread
+      const p = get();
+      p.type='spark';
+      p.x=ex; p.y=ey; p.px=ex; p.py=ey;
+      p.vx=Math.cos(angle)*speed;
+      p.vy=Math.sin(angle)*speed;
+      p.col=cols[Math.floor(Math.random()*cols.length)];
+      p.r=2.2+Math.random()*2.2;
+      p.life=1;
+      p.decay=.010+Math.random()*.008; // slower decay = longer life
+      p.gravity=.06;
+      active.push(p);
+    }
+
+    // glitter tail — slower, smaller, drift longer
+    const gt = 18 + Math.floor(Math.random()*12);
+    for(let i=0;i<gt;i++){
+      const angle = Math.random()*Math.PI*2;
+      const speed = 1.0 + Math.random()*2.5;
+      const p = get();
+      p.type='glitter';
+      p.x=ex; p.y=ey; p.px=ex; p.py=ey;
+      p.vx=Math.cos(angle)*speed;
+      p.vy=Math.sin(angle)*speed;
+      p.col='#fff';
+      p.r=1.0+Math.random()*1.2;
+      p.life=1;
+      p.decay=.006+Math.random()*.006;
+      p.gravity=.02;
+      active.push(p);
+    }
+  }
+
+  /* ── RAF loop — full 60fps, no throttle (smooth!) ── */
+  let raf;
+
+  function frame(){
+    if(!running){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      canvas.classList.remove('active');
+      return;
+    }
+    canvas.classList.add('active');
+    raf = requestAnimationFrame(frame);
+
+    // Transparent clear — site always visible underneath
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    for(let i=active.length-1;i>=0;i--){
+      const p=active[i];
+      p.life -= p.decay;
+      if(p.life<=0){ retire(p); continue; }
+
+      if(p.type==='flash'){
+        // expanding flash circle at burst point
+        const a = p.life*p.life;
+        const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r*(2-p.life));
+        g.addColorStop(0,  p.col);
+        g.addColorStop(0.5,p.col);
+        g.addColorStop(1,  'transparent');
+        ctx.globalAlpha = a * 0.7;
+        ctx.fillStyle   = g;
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.r*(2-p.life)*1.5,0,Math.PI*2); ctx.fill();
+        continue;
+      }
+
+      // move
+      p.px=p.x; p.py=p.y;
+      p.x+=p.vx; p.y+=p.vy;
+      p.vy+=p.gravity;
+      p.vx*=.97; p.vy*=.97;
+
+      const a = p.type==='glitter' ? p.life : p.life*p.life;
+
+      // thick glowing trail line
+      ctx.globalAlpha = a * 0.9;
+      ctx.strokeStyle = p.col;
+      ctx.lineWidth   = p.r * (p.type==='glitter' ? 1.2 : 2.0);
+      ctx.lineCap     = 'round';
+      ctx.shadowColor = p.col;
+      ctx.shadowBlur  = p.type==='glitter' ? 6 : 14;
+      ctx.beginPath();
+      ctx.moveTo(p.px,p.py);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.shadowBlur  = 0;
+
+      // bright tip
+      drawSpark(p.x,p.y, p.r*(p.type==='glitter'?.7:1), p.col, a);
+    }
+    ctx.globalAlpha=1;
+  }
+
+  /* ── Auto-fire: burst every 700–1300ms during show ── */
+  let burstInterval;
+
+  function startBursting(){
+    burst(); // immediate first one
+    function schedulNext(){
+      const delay = 700 + Math.random()*600;
+      burstInterval = setTimeout(()=>{ if(running){ burst(); schedulNext(); } }, delay);
+    }
+    schedulNext();
+  }
+
+  function stopBursting(){
+    clearTimeout(burstInterval);
+  }
+
+  /* ── ON / OFF cycle ── */
+  const SHOW = 30000;
+  const REST = 20000;
+  let running = false;
+
+  function startShow(){
+    running = true;
+    startBursting();
+    raf = requestAnimationFrame(frame);
+    setTimeout(endShow, SHOW);
+  }
+
+  function endShow(){
+    running = false;
+    stopBursting();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    canvas.classList.remove('active');
+    setTimeout(startShow, REST);
+  }
+
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){ running=false; stopBursting(); cancelAnimationFrame(raf); }
+    else { setTimeout(startShow, 2000); }
+  });
+
+  setTimeout(startShow, 2000);
+})();
 </script>
 </body>
 </html>
